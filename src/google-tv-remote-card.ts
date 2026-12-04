@@ -501,7 +501,8 @@ export class GoogleTvRemoteCard extends LitElement {
   }
 
   private _keyboardInput(index: number): HTMLInputElement | null {
-    return this.renderRoot.querySelector<HTMLInputElement>(`input[data-keyboard-index="${index}"]`);
+    const root = this.renderRoot;
+    return root ? root.querySelector<HTMLInputElement>(`input[data-keyboard-index="${index}"]`) : null;
   }
 
   private _onKeyboardInput(row: KeyboardRow, index: number): void {
@@ -615,9 +616,12 @@ export class GoogleTvRemoteCard extends LitElement {
       this._keyboardWarnTimer = undefined;
     }
     this._keyboardWarned = false;
-    this.renderRoot.querySelectorAll<HTMLInputElement>("input[data-keyboard-index]").forEach((input) => {
-      input.value = "";
-    });
+    const root = this.renderRoot;
+    if (root) {
+      root.querySelectorAll<HTMLInputElement>("input[data-keyboard-index]").forEach((input) => {
+        input.value = "";
+      });
+    }
   }
 
   private _renderKeyboard(row: KeyboardRow, index: number): TemplateResult {
