@@ -6,6 +6,7 @@ import type {
   DeviceConfig,
   DpadCorner,
   GestureTap,
+  KeyboardLayout,
   KeyboardMode,
   RowConfig,
   GoogleTvRemoteCardConfig,
@@ -51,6 +52,7 @@ export type ResolvedRow =
       type: "keyboard";
       placeholder: string;
       mode: KeyboardMode;
+      layout: KeyboardLayout;
       enterButton: boolean;
       clearOnSend: boolean;
     }
@@ -155,7 +157,7 @@ function booleanOption(value: unknown, name: string, fallback: boolean): boolean
 
 export const DEFAULT_KEYBOARD_PLACEHOLDER = "Type on TV…";
 
-const KEYBOARD_OPTIONS = ["placeholder", "mode", "enter_button", "clear_on_send"];
+const KEYBOARD_OPTIONS = ["placeholder", "mode", "layout", "enter_button", "clear_on_send"];
 
 function resolveKeyboard(value: unknown): ResolvedRow {
   if (value === true || value === null || value === undefined) {
@@ -163,6 +165,7 @@ function resolveKeyboard(value: unknown): ResolvedRow {
       type: "keyboard",
       placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
       mode: "live",
+      layout: "row",
       enterButton: true,
       clearOnSend: true,
     };
@@ -182,10 +185,15 @@ function resolveKeyboard(value: unknown): ResolvedRow {
   if (mode !== "live" && mode !== "send") {
     throw new Error(`keyboard.mode must be "live" or "send", got ${JSON.stringify(mode)}.`);
   }
+  const layout = options.layout ?? "row";
+  if (layout !== "row" && layout !== "button") {
+    throw new Error(`keyboard.layout must be "row" or "button", got ${JSON.stringify(layout)}.`);
+  }
   return {
     type: "keyboard",
     placeholder: typeof options.placeholder === "string" ? options.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
     mode,
+    layout,
     enterButton: booleanOption(options.enter_button, "keyboard.enter_button", true),
     clearOnSend: booleanOption(options.clear_on_send, "keyboard.clear_on_send", true),
   };

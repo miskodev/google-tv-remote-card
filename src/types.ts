@@ -87,12 +87,17 @@ export interface GestureConfig {
 /** How the keyboard row sends text to the TV. */
 export type KeyboardMode = "live" | "send";
 
+/** Whether the keyboard always shows its text field or starts as a small button. */
+export type KeyboardLayout = "row" | "button";
+
 /** Options for the text input row. */
 export interface KeyboardConfig {
   /** Placeholder shown in the text field. */
   placeholder?: string;
   /** `live` sends while typing; `send` waits for the Send button. */
   mode?: KeyboardMode;
+  /** `row` always shows the input; `button` starts as a small keyboard button. */
+  layout?: KeyboardLayout;
   /** Show a button that sends ENTER to the TV. Defaults to true. */
   enter_button?: boolean;
   /** Clear the local field after sending in `send` mode. Defaults to true. */
