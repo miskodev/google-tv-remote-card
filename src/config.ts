@@ -6,6 +6,7 @@ import type {
   DeviceConfig,
   DpadCorner,
   GestureTap,
+  KeyboardMode,
   RowConfig,
   GoogleTvRemoteCardConfig,
 } from "./types";
@@ -45,6 +46,13 @@ export type ResolvedRow =
       repeat: boolean;
       repeatDelay: number;
       repeatInterval: number;
+    }
+  | {
+      type: "keyboard";
+      placeholder: string;
+      mode: KeyboardMode;
+      enterButton: boolean;
+      clearOnSend: boolean;
     }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
@@ -139,6 +147,50 @@ function gestureNumber(value: unknown, name: string, fallback: number, min: numb
   return value;
 }
 
+function booleanOption(value: unknown, name: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new Error(`${name} must be true or false, got ${JSON.stringify(value)}.`);
+  return value;
+}
+
+export const DEFAULT_KEYBOARD_PLACEHOLDER = "Type on TV…";
+
+const KEYBOARD_OPTIONS = ["placeholder", "mode", "enter_button", "clear_on_send"];
+
+function resolveKeyboard(value: unknown): ResolvedRow {
+  if (value === true || value === null || value === undefined) {
+    return {
+      type: "keyboard",
+      placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
+      mode: "live",
+      enterButton: true,
+      clearOnSend: true,
+    };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`keyboard must be true or an object with options, got ${JSON.stringify(value)}.`);
+  }
+  const options = value as Record<string, unknown>;
+  const unknown = Object.keys(options).filter((key) => !KEYBOARD_OPTIONS.includes(key));
+  if (unknown.length) {
+    throw new Error(`Unknown keyboard option "${unknown[0]}". Valid options: ${KEYBOARD_OPTIONS.join(", ")}.`);
+  }
+  if (options.placeholder !== undefined && typeof options.placeholder !== "string") {
+    throw new Error(`keyboard.placeholder must be text, got ${JSON.stringify(options.placeholder)}.`);
+  }
+  const mode = options.mode ?? "live";
+  if (mode !== "live" && mode !== "send") {
+    throw new Error(`keyboard.mode must be "live" or "send", got ${JSON.stringify(mode)}.`);
+  }
+  return {
+    type: "keyboard",
+    placeholder: typeof options.placeholder === "string" ? options.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
+    mode,
+    enterButton: booleanOption(options.enter_button, "keyboard.enter_button", true),
+    clearOnSend: booleanOption(options.clear_on_send, "keyboard.clear_on_send", true),
+  };
+}
+
 function resolveGesture(value: unknown): ResolvedRow {
   if (value === true || value === null || value === undefined) {
     return {
@@ -216,6 +268,8 @@ export function resolveRow(row: RowConfig): ResolvedRow {
         return resolveDpad(true);
       case "gesture":
         return resolveGesture(true);
+      case "keyboard":
+        return resolveKeyboard(true);
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -235,6 +289,7 @@ export function resolveRow(row: RowConfig): ResolvedRow {
     if ("buttons" in row) return buttonRow(row.buttons ?? []);
     if ("dpad" in row) return resolveDpad(row.dpad);
     if ("gesture" in row) return resolveGesture(row.gesture);
+    if ("keyboard" in row) return resolveKeyboard(row.keyboard);
     if ("volume" in row) {
       if (row.volume === "slider") return { type: "volume_slider" };
       if (row.volume === "buttons" || row.volume == null) return { type: "volume_buttons" };

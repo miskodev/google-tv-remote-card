@@ -13,6 +13,7 @@ import type {
 export const CARD_VERSION = "0.5.0";
 
 type GestureRow = Extract<ResolvedRow, { type: "gesture" }>;
+type KeyboardRow = Extract<ResolvedRow, { type: "keyboard" }>;
 type GestureStart = {
   pointerId: number;
   x: number;
@@ -31,6 +32,27 @@ const OPPOSITE: Record<GestureDirection, GestureDirection> = {
 
 /** Share of the pad's side that belongs to the center OK zone. */
 const GESTURE_CENTER_RATIO = 0.18;
+
+/** How long to wait after the last keystroke before sending live text. */
+const KEYBOARD_DEBOUNCE_MS = 80;
+
+type TextDelta = { removed: number; added: string };
+
+/** The characters that changed between two values, counted in code points. */
+function textDelta(before: string, after: string): TextDelta {
+  const a = Array.from(before);
+  const b = Array.from(after);
+  let prefix = 0;
+  const maxPrefix = Math.min(a.length, b.length);
+  while (prefix < maxPrefix && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  const maxSuffix = Math.min(a.length - prefix, b.length - prefix);
+  while (suffix < maxSuffix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  return {
+    removed: a.length - prefix - suffix,
+    added: b.slice(prefix, b.length - suffix).join(""),
+  };
+}
 
 export class GoogleTvRemoteCard extends LitElement {
   @property({ attribute: false }) public hass?: HomeAssistant;
@@ -54,6 +76,12 @@ export class GoogleTvRemoteCard extends LitElement {
   private _gestureFlashTimer?: number;
   private _repeatDelayTimer?: number;
   private _repeatIntervalTimer?: number;
+  private readonly _keyboardSent = new Map<number, string>();
+  private readonly _keyboardTimers = new Map<number, number>();
+  private readonly _keyboardActive = new Map<number, Promise<void>>();
+  private readonly _keyboardPending = new Map<number, boolean>();
+  private _keyboardWarned = false;
+  private _keyboardWarnTimer?: number;
 
   public setConfig(config: GoogleTvRemoteCardConfig): void {
     if (!config) throw new Error("Invalid configuration");
@@ -65,11 +93,13 @@ export class GoogleTvRemoteCard extends LitElement {
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
     this._pendingVolume = undefined;
     this._resetGesture();
+    this._resetKeyboards();
   }
 
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     this._resetGesture();
+    this._resetKeyboards();
   }
 
   /** The device currently shown. */
@@ -95,6 +125,7 @@ export class GoogleTvRemoteCard extends LitElement {
     if (index === this._selected) return;
     this._haptic();
     this._resetGesture();
+    this._resetKeyboards();
     this._selected = index;
     this._pendingVolume = undefined;
     try {
@@ -469,6 +500,178 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
+  private _keyboardInput(index: number): HTMLInputElement | null {
+    return this.renderRoot.querySelector<HTMLInputElement>(`input[data-keyboard-index="${index}"]`);
+  }
+
+  private _onKeyboardInput(row: KeyboardRow, index: number): void {
+    if (row.mode !== "live") return;
+    const timer = this._keyboardTimers.get(index);
+    if (timer !== undefined) window.clearTimeout(timer);
+    this._keyboardTimers.set(
+      index,
+      window.setTimeout(() => {
+        this._keyboardTimers.delete(index);
+        void this._flushKeyboard(row, index);
+      }, KEYBOARD_DEBOUNCE_MS),
+    );
+  }
+
+  private _onKeyboardKeyDown(row: KeyboardRow, index: number, ev: KeyboardEvent): void {
+    if (ev.key !== "Enter") return;
+    ev.preventDefault();
+    if (row.mode === "send") {
+      void this._sendKeyboardText(row, index);
+      return;
+    }
+    const timer = this._keyboardTimers.get(index);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this._keyboardTimers.delete(index);
+    }
+    void this._flushKeyboard(row, index).then(() => this._sendEnter());
+  }
+
+  private async _sendKeyboardText(row: KeyboardRow, index: number): Promise<void> {
+    const input = this._keyboardInput(index);
+    const remote = this._remoteEntity;
+    if (!input || !remote) return;
+    const text = input.value;
+    if (!text) return;
+    this._haptic();
+    await this._sendRemoteCommand(`text:${text}`, remote);
+    this._keyboardSent.set(index, row.clearOnSend ? "" : text);
+    if (row.clearOnSend) input.value = "";
+  }
+
+  private _sendEnter(): void {
+    const remote = this._remoteEntity;
+    if (!remote) return;
+    this._haptic();
+    void this._sendRemoteCommand("ENTER", remote);
+  }
+
+  private _flushKeyboard(row: KeyboardRow, index: number): Promise<void> {
+    if (row.mode !== "live") return Promise.resolve();
+    const active = this._keyboardActive.get(index);
+    if (active) {
+      this._keyboardPending.set(index, true);
+      return active;
+    }
+    const input = this._keyboardInput(index);
+    const remote = this._remoteEntity;
+    if (!input || !remote) return Promise.resolve();
+
+    const run = (async () => {
+      let again = true;
+      while (again) {
+        this._keyboardPending.set(index, false);
+        const value = input.value;
+        const sent = this._keyboardSent.get(index) ?? "";
+        if (value !== sent) {
+          const delta = textDelta(sent, value);
+          this._keyboardSent.set(index, value);
+          for (let i = 0; i < delta.removed; i++) await this._sendRemoteCommand("DEL", remote);
+          if (delta.added) await this._sendRemoteCommand(`text:${delta.added}`, remote);
+        }
+        again = this._keyboardPending.get(index) === true;
+      }
+    })();
+    this._keyboardActive.set(index, run);
+    void run.finally(() => {
+      if (this._keyboardActive.get(index) === run) this._keyboardActive.delete(index);
+    });
+    return run;
+  }
+
+  private async _sendRemoteCommand(command: string, remote = this._remoteEntity): Promise<void> {
+    if (!this.hass || !remote) return;
+    const hass = this.hass;
+    try {
+      await hass.callService("remote", "send_command", { entity_id: remote, command });
+    } catch (err: any) {
+      const reason = err?.message ?? err?.error?.message ?? String(err);
+      if (!this._keyboardWarned) {
+        this._keyboardWarned = true;
+        this._toast(`Typing failed: ${reason}`);
+        if (this._keyboardWarnTimer !== undefined) window.clearTimeout(this._keyboardWarnTimer);
+        this._keyboardWarnTimer = window.setTimeout(() => {
+          this._keyboardWarnTimer = undefined;
+          this._keyboardWarned = false;
+        }, 5000);
+      }
+      console.warn("google-tv-remote-card: typing failed", err);
+    }
+  }
+
+  private _resetKeyboards(): void {
+    for (const timer of this._keyboardTimers.values()) window.clearTimeout(timer);
+    this._keyboardTimers.clear();
+    this._keyboardSent.clear();
+    this._keyboardActive.clear();
+    this._keyboardPending.clear();
+    if (this._keyboardWarnTimer !== undefined) {
+      window.clearTimeout(this._keyboardWarnTimer);
+      this._keyboardWarnTimer = undefined;
+    }
+    this._keyboardWarned = false;
+    this.renderRoot.querySelectorAll<HTMLInputElement>("input[data-keyboard-index]").forEach((input) => {
+      input.value = "";
+    });
+  }
+
+  private _renderKeyboard(row: KeyboardRow, index: number): TemplateResult {
+    const disabled = !this._remoteEntity;
+    return html`
+      <div class="row keyboard-row">
+        <label class="keyboard-field ${disabled ? "disabled" : ""}">
+          <ha-icon class="keyboard-icon" .icon=${"mdi:keyboard"}></ha-icon>
+          <input
+            type="text"
+            data-keyboard-index=${index}
+            .placeholder=${row.placeholder}
+            aria-label=${row.placeholder}
+            ?disabled=${disabled}
+            autocapitalize="none"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint=${row.mode === "send" ? "send" : "enter"}
+            @input=${() => this._onKeyboardInput(row, index)}
+            @keydown=${(ev: KeyboardEvent) => this._onKeyboardKeyDown(row, index, ev)}
+            @blur=${() => void this._flushKeyboard(row, index)}
+          />
+        </label>
+        ${row.mode === "send"
+          ? html`
+              <button
+                class="btn keyboard-action"
+                title="Send text"
+                aria-label="Send text"
+                ?disabled=${disabled}
+                @click=${() => void this._sendKeyboardText(row, index)}
+              >
+                <ha-icon .icon=${"mdi:send"}></ha-icon>
+              </button>
+            `
+          : nothing}
+        ${row.enterButton
+          ? html`
+              <button
+                class="btn keyboard-action"
+                title="Enter"
+                aria-label="Enter"
+                ?disabled=${disabled}
+                @click=${() => this._sendEnter()}
+              >
+                <ha-icon .icon=${"mdi:keyboard-return"}></ha-icon>
+              </button>
+            `
+          : nothing}
+      </div>
+    `;
+  }
+
   private _renderVolumeButtons(): TemplateResult {
     const b = (key: string): ResolvedButton => ({ key, ...BUTTONS[key] });
     return html`
@@ -542,7 +745,7 @@ export class GoogleTvRemoteCard extends LitElement {
     `;
   }
 
-  private _renderRow(row: ResolvedRow): TemplateResult {
+  private _renderRow(row: ResolvedRow, index: number): TemplateResult {
     switch (row.type) {
       case "buttons":
         return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
@@ -550,6 +753,8 @@ export class GoogleTvRemoteCard extends LitElement {
         return this._renderDpad(row.corners);
       case "gesture":
         return this._renderGesture(row);
+      case "keyboard":
+        return this._renderKeyboard(row, index);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
@@ -617,7 +822,7 @@ export class GoogleTvRemoteCard extends LitElement {
           : html`<div class="warning">
               No remote entity found for ${device.entity}. Set <code>remote_entity</code> in the card config.
             </div>`}
-        <div class="rows">${this._rows.map((row) => this._renderRow(row))}</div>
+        <div class="rows">${this._rows.map((row, index) => this._renderRow(row, index))}</div>
       </ha-card>
     `;
   }
@@ -977,6 +1182,61 @@ export class GoogleTvRemoteCard extends LitElement {
       color: var(--gtv-accent);
       text-shadow: 0 0 14px color-mix(in srgb, var(--gtv-accent) 70%, transparent);
       transform: scale(1.18);
+    }
+
+    /* Text input that opens the phone keyboard and sends text to the TV. */
+    .keyboard-row {
+      justify-content: stretch;
+      gap: 8px;
+    }
+    .keyboard-field {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: var(--gtv-btn-size);
+      padding: 0 16px;
+      border-radius: 999px;
+      background: var(--gtv-surface);
+      color: var(--gtv-ink);
+      cursor: text;
+      -webkit-tap-highlight-color: transparent;
+      transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .keyboard-field:focus-within {
+      background: var(--gtv-surface-raised);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--gtv-accent) 35%, transparent);
+    }
+    .keyboard-field.disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .keyboard-icon {
+      --mdc-icon-size: 22px;
+      flex: 0 0 auto;
+      color: var(--secondary-text-color);
+    }
+    .keyboard-field input {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      padding: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--gtv-ink);
+      font: inherit;
+      font-size: max(16px, 0.95em);
+    }
+    .keyboard-field input::placeholder {
+      color: var(--secondary-text-color);
+      opacity: 0.8;
+    }
+    .keyboard-action {
+      width: 48px;
+      height: 48px;
+      flex: 0 0 auto;
     }
 
     /* Volume as a segmented capsule. */

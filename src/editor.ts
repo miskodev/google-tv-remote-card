@@ -5,6 +5,7 @@ import {
   DEFAULT_GESTURE_REPEAT_DELAY,
   DEFAULT_GESTURE_REPEAT_INTERVAL,
   DEFAULT_GESTURE_SIZE,
+  DEFAULT_KEYBOARD_PLACEHOLDER,
   DEFAULT_ROWS,
   DPAD_CORNERS,
   MAX_GESTURE_REPEAT_DELAY,
@@ -22,6 +23,8 @@ import type {
   GestureTap,
   GoogleTvRemoteCardConfig,
   HomeAssistant,
+  KeyboardConfig,
+  KeyboardMode,
   RowConfig,
 } from "./types";
 
@@ -39,6 +42,13 @@ type EditorRow =
       repeatDelay: number;
       repeatInterval: number;
     }
+  | {
+      type: "keyboard";
+      placeholder: string;
+      mode: KeyboardMode;
+      enterButton: boolean;
+      clearOnSend: boolean;
+    }
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
@@ -50,6 +60,7 @@ const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
   { value: "buttons", label: "Buttons" },
   { value: "dpad", label: "D-pad (clickpad)" },
   { value: "gesture", label: "Gesture pad" },
+  { value: "keyboard", label: "Keyboard" },
   { value: "volume_buttons", label: "Volume buttons" },
   { value: "volume_slider", label: "Volume slider" },
   { value: "media", label: "Media controls" },
@@ -81,6 +92,18 @@ function defaultGestureRow(): GestureEditorRow {
   };
 }
 
+type KeyboardEditorRow = Extract<EditorRow, { type: "keyboard" }>;
+
+function defaultKeyboardRow(): KeyboardEditorRow {
+  return {
+    type: "keyboard",
+    placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
+    mode: "live",
+    enterButton: true,
+    clearOnSend: true,
+  };
+}
+
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
 
@@ -92,6 +115,8 @@ export function toEditorRow(row: RowConfig): EditorRow {
         return dpadRow(DEFAULT_DPAD_CORNERS);
       case "gesture":
         return defaultGestureRow();
+      case "keyboard":
+        return defaultKeyboardRow();
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -141,6 +166,20 @@ export function toEditorRow(row: RowConfig): EditorRow {
         };
       }
     }
+    if ("keyboard" in row) {
+      const value = row.keyboard;
+      if (value === true || value == null) return defaultKeyboardRow();
+      if (typeof value === "object" && !Array.isArray(value)) {
+        return {
+          type: "keyboard",
+          placeholder:
+            typeof value.placeholder === "string" ? value.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
+          mode: value.mode === "send" ? "send" : "live",
+          enterButton: value.enter_button !== false,
+          clearOnSend: value.clear_on_send !== false,
+        };
+      }
+    }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
     if ("apps" in row && (row.apps == null || isStringList(row.apps)) && (row.center == null || typeof row.center === "boolean")) {
       return { type: "apps", apps: [...(row.apps ?? DEFAULT_APPS)], center: row.center !== false };
@@ -171,6 +210,14 @@ export function fromEditorRow(row: EditorRow): RowConfig {
       if (row.repeatInterval !== DEFAULT_GESTURE_REPEAT_INTERVAL) gesture.repeat_interval = row.repeatInterval;
       return Object.keys(gesture).length ? { gesture } : "gesture";
     }
+    case "keyboard": {
+      const keyboard: KeyboardConfig = {};
+      if (row.placeholder !== DEFAULT_KEYBOARD_PLACEHOLDER) keyboard.placeholder = row.placeholder;
+      if (row.mode !== "live") keyboard.mode = row.mode;
+      if (!row.enterButton) keyboard.enter_button = false;
+      if (!row.clearOnSend) keyboard.clear_on_send = false;
+      return Object.keys(keyboard).length ? { keyboard } : "keyboard";
+    }
     case "volume_buttons":
       return { volume: "buttons" };
     case "volume_slider":
@@ -194,6 +241,8 @@ function defaultRowOfType(type: EditorRow["type"]): EditorRow {
       return dpadRow(DEFAULT_DPAD_CORNERS);
     case "gesture":
       return defaultGestureRow();
+    case "keyboard":
+      return defaultKeyboardRow();
     case "custom":
       return { type: "buttons", buttons: ["home"] };
     default:
@@ -498,6 +547,26 @@ export class GoogleTvRemoteCardEditor extends LitElement {
         },
       ];
     }
+    if (row.type === "keyboard") {
+      return [
+        typeField,
+        { name: "placeholder", selector: { text: {} } },
+        {
+          name: "mode",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "live", label: "Send while typing" },
+                { value: "send", label: "Send with the Send button" },
+              ],
+            },
+          },
+        },
+        { name: "enterButton", selector: { boolean: {} } },
+        { name: "clearOnSend", selector: { boolean: {} } },
+      ];
+    }
     return [typeField];
   }
 
@@ -549,6 +618,10 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   repeat: "Repeat while holding",
                   repeat_delay: "Repeat delay (ms)",
                   repeat_interval: "Repeat interval (ms)",
+                  placeholder: "Placeholder",
+                  mode: "Send mode",
+                  enterButton: "Show Enter button",
+                  clearOnSend: "Clear field after Send",
                 }) as Record<string, string>)[s.name] ?? s.name}
               @value-changed=${(ev: CustomEvent) => {
                 const v = ev.detail.value;
@@ -584,6 +657,15 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                       MAX_GESTURE_REPEAT_INTERVAL,
                       Math.max(MIN_GESTURE_REPEAT_INTERVAL, rawInterval),
                     ),
+                  });
+                } else if (row.type === "keyboard") {
+                  this._updateRow(index, {
+                    type: "keyboard",
+                    placeholder:
+                      typeof v.placeholder === "string" ? v.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
+                    mode: v.mode === "send" ? "send" : "live",
+                    enterButton: v.enterButton !== false,
+                    clearOnSend: v.clearOnSend !== false,
                   });
                 }
               }}

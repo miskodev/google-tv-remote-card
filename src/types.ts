@@ -42,7 +42,7 @@ export type ButtonRef = string | CustomButtonConfig;
 export type AppRef = string | CustomAppConfig;
 
 export type RowConfig =
-  | string // preset: "dpad", "gesture", "volume", "volume_slider", "media", "apps", or a single button
+  | string // preset: "dpad", "gesture", "keyboard", "volume", "volume_slider", "media", "apps", or a single button
   | ButtonRef[] // a row of buttons
   | { buttons: ButtonRef[] }
   | { volume: "buttons" | "slider" }
@@ -51,7 +51,9 @@ export type RowConfig =
   /** `dpad: true`, or the buttons to put in the clickpad's corners. */
   | { dpad: true | null | DpadCorners }
   /** `gesture: true`, or options for the gesture pad. */
-  | { gesture: true | null | GestureConfig };
+  | { gesture: true | null | GestureConfig }
+  /** `keyboard: true`, or options for the text input row. */
+  | { keyboard: true | null | KeyboardConfig };
 
 export type DpadCorner = "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
@@ -80,6 +82,21 @@ export interface GestureConfig {
   repeat_delay?: number;
   /** Time between repeated key presses, in milliseconds. */
   repeat_interval?: number;
+}
+
+/** How the keyboard row sends text to the TV. */
+export type KeyboardMode = "live" | "send";
+
+/** Options for the text input row. */
+export interface KeyboardConfig {
+  /** Placeholder shown in the text field. */
+  placeholder?: string;
+  /** `live` sends while typing; `send` waits for the Send button. */
+  mode?: KeyboardMode;
+  /** Show a button that sends ENTER to the TV. Defaults to true. */
+  enter_button?: boolean;
+  /** Clear the local field after sending in `send` mode. Defaults to true. */
+  clear_on_send?: boolean;
 }
 
 /** One TV or streaming box the card can control. */

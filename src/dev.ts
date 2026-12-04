@@ -8,7 +8,7 @@ import { GoogleTvRemoteCardEditor } from "./editor";
  */
 const CARD_TAG = "google-tv-remote-card-dev";
 const EDITOR_TAG = "google-tv-remote-card-editor-dev";
-const DEV_BUILD = "gesture-ok-2";
+const DEV_BUILD = "keyboard-1";
 
 console.info(
   `%c GOOGLE-TV-REMOTE-CARD DEV %c v${CARD_VERSION}-dev.${DEV_BUILD} `,
