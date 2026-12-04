@@ -6,7 +6,7 @@ import type {
   DeviceConfig,
   DpadCorner,
   GestureTap,
-  KeyboardLayout,
+  KeyboardClearMode,
   KeyboardMode,
   RowConfig,
   GoogleTvRemoteCardConfig,
@@ -47,13 +47,6 @@ export type ResolvedRow =
       repeat: boolean;
       repeatDelay: number;
       repeatInterval: number;
-    }
-  | {
-      type: "keyboard";
-      placeholder: string;
-      mode: KeyboardMode;
-      layout: KeyboardLayout;
-      clearOnSend: boolean;
     }
   | { type: "volume_slider" }
   | { type: "volume_buttons" }
@@ -154,23 +147,59 @@ function booleanOption(value: unknown, name: string, fallback: boolean): boolean
   return value;
 }
 
+export interface ResolvedKeyboardConfig {
+  placeholder: string;
+  mode: KeyboardMode;
+  clearButton: boolean;
+  clearMode: KeyboardClearMode;
+  clearDuration: number;
+  clearHold: number;
+  clearOnSend: boolean;
+}
+
 export const DEFAULT_KEYBOARD_PLACEHOLDER = "Type on TV…";
+export const DEFAULT_KEYBOARD_CLEAR_DURATION = 2;
+export const MIN_KEYBOARD_CLEAR_DURATION = 0;
+export const MAX_KEYBOARD_CLEAR_DURATION = 2;
+export const DEFAULT_KEYBOARD_CLEAR_HOLD = 2;
+export const MIN_KEYBOARD_CLEAR_HOLD = 0.1;
+export const MAX_KEYBOARD_CLEAR_HOLD = 5;
 
-// `enter_button` is accepted for older configs but no longer renders anything.
-const KEYBOARD_OPTIONS = ["placeholder", "mode", "layout", "enter_button", "clear_on_send"];
+// `layout` and `enter_button` are accepted for older dev configs but ignored.
+const KEYBOARD_OPTIONS = [
+  "placeholder",
+  "mode",
+  "clear_button",
+  "clear_mode",
+  "clear_duration",
+  "clear_hold",
+  "clear_on_send",
+  "layout",
+  "enter_button",
+];
 
-function resolveKeyboard(value: unknown): ResolvedRow {
-  if (value === true || value === null || value === undefined) {
+function numberOption(value: unknown, name: string, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${name} must be a number between ${min} and ${max}, got ${JSON.stringify(value)}.`);
+  }
+  return value;
+}
+
+export function resolveKeyboardConfig(value: unknown): ResolvedKeyboardConfig {
+  if (value === null || value === undefined) {
     return {
-      type: "keyboard",
       placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
       mode: "live",
-      layout: "row",
+      clearButton: true,
+      clearMode: "count",
+      clearDuration: DEFAULT_KEYBOARD_CLEAR_DURATION,
+      clearHold: DEFAULT_KEYBOARD_CLEAR_HOLD,
       clearOnSend: true,
     };
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`keyboard must be true or an object with options, got ${JSON.stringify(value)}.`);
+    throw new Error(`keyboard must be an object with options, got ${JSON.stringify(value)}.`);
   }
   const options = value as Record<string, unknown>;
   const unknown = Object.keys(options).filter((key) => !KEYBOARD_OPTIONS.includes(key));
@@ -184,15 +213,29 @@ function resolveKeyboard(value: unknown): ResolvedRow {
   if (mode !== "live" && mode !== "send") {
     throw new Error(`keyboard.mode must be "live" or "send", got ${JSON.stringify(mode)}.`);
   }
-  const layout = options.layout ?? "row";
-  if (layout !== "row" && layout !== "button") {
-    throw new Error(`keyboard.layout must be "row" or "button", got ${JSON.stringify(layout)}.`);
+  const clearMode = options.clear_mode ?? "count";
+  if (clearMode !== "count" && clearMode !== "hold") {
+    throw new Error(`keyboard.clear_mode must be "count" or "hold", got ${JSON.stringify(clearMode)}.`);
   }
   return {
-    type: "keyboard",
     placeholder: typeof options.placeholder === "string" ? options.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
     mode,
-    layout,
+    clearButton: booleanOption(options.clear_button, "keyboard.clear_button", true),
+    clearMode,
+    clearDuration: numberOption(
+      options.clear_duration,
+      "keyboard.clear_duration",
+      DEFAULT_KEYBOARD_CLEAR_DURATION,
+      MIN_KEYBOARD_CLEAR_DURATION,
+      MAX_KEYBOARD_CLEAR_DURATION,
+    ),
+    clearHold: numberOption(
+      options.clear_hold,
+      "keyboard.clear_hold",
+      DEFAULT_KEYBOARD_CLEAR_HOLD,
+      MIN_KEYBOARD_CLEAR_HOLD,
+      MAX_KEYBOARD_CLEAR_HOLD,
+    ),
     clearOnSend: booleanOption(options.clear_on_send, "keyboard.clear_on_send", true),
   };
 }
@@ -274,8 +317,6 @@ export function resolveRow(row: RowConfig): ResolvedRow {
         return resolveDpad(true);
       case "gesture":
         return resolveGesture(true);
-      case "keyboard":
-        return resolveKeyboard(true);
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -295,7 +336,6 @@ export function resolveRow(row: RowConfig): ResolvedRow {
     if ("buttons" in row) return buttonRow(row.buttons ?? []);
     if ("dpad" in row) return resolveDpad(row.dpad);
     if ("gesture" in row) return resolveGesture(row.gesture);
-    if ("keyboard" in row) return resolveKeyboard(row.keyboard);
     if ("volume" in row) {
       if (row.volume === "slider") return { type: "volume_slider" };
       if (row.volume === "buttons" || row.volume == null) return { type: "volume_buttons" };

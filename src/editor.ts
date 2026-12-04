@@ -5,15 +5,21 @@ import {
   DEFAULT_GESTURE_REPEAT_DELAY,
   DEFAULT_GESTURE_REPEAT_INTERVAL,
   DEFAULT_GESTURE_SIZE,
+  DEFAULT_KEYBOARD_CLEAR_DURATION,
+  DEFAULT_KEYBOARD_CLEAR_HOLD,
   DEFAULT_KEYBOARD_PLACEHOLDER,
   DEFAULT_ROWS,
   DPAD_CORNERS,
   MAX_GESTURE_REPEAT_DELAY,
   MAX_GESTURE_REPEAT_INTERVAL,
   MAX_GESTURE_SIZE,
+  MAX_KEYBOARD_CLEAR_DURATION,
+  MAX_KEYBOARD_CLEAR_HOLD,
   MIN_GESTURE_REPEAT_DELAY,
   MIN_GESTURE_REPEAT_INTERVAL,
   MIN_GESTURE_SIZE,
+  MIN_KEYBOARD_CLEAR_DURATION,
+  MIN_KEYBOARD_CLEAR_HOLD,
 } from "./config";
 import { APPS, BUTTONS, DEFAULT_APPS } from "./presets";
 import type {
@@ -24,8 +30,6 @@ import type {
   GoogleTvRemoteCardConfig,
   HomeAssistant,
   KeyboardConfig,
-  KeyboardLayout,
-  KeyboardMode,
   RowConfig,
 } from "./types";
 
@@ -43,13 +47,6 @@ type EditorRow =
       repeatDelay: number;
       repeatInterval: number;
     }
-  | {
-      type: "keyboard";
-      placeholder: string;
-      mode: KeyboardMode;
-      layout: KeyboardLayout;
-      clearOnSend: boolean;
-    }
   | { type: "volume_buttons" }
   | { type: "volume_slider" }
   | { type: "media" }
@@ -61,7 +58,6 @@ const ROW_TYPES: Array<{ value: EditorRow["type"]; label: string }> = [
   { value: "buttons", label: "Buttons" },
   { value: "dpad", label: "D-pad (clickpad)" },
   { value: "gesture", label: "Gesture pad" },
-  { value: "keyboard", label: "Keyboard" },
   { value: "volume_buttons", label: "Volume buttons" },
   { value: "volume_slider", label: "Volume slider" },
   { value: "media", label: "Media controls" },
@@ -93,18 +89,6 @@ function defaultGestureRow(): GestureEditorRow {
   };
 }
 
-type KeyboardEditorRow = Extract<EditorRow, { type: "keyboard" }>;
-
-function defaultKeyboardRow(): KeyboardEditorRow {
-  return {
-    type: "keyboard",
-    placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
-    mode: "live",
-    layout: "row",
-    clearOnSend: true,
-  };
-}
-
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
 
@@ -116,8 +100,6 @@ export function toEditorRow(row: RowConfig): EditorRow {
         return dpadRow(DEFAULT_DPAD_CORNERS);
       case "gesture":
         return defaultGestureRow();
-      case "keyboard":
-        return defaultKeyboardRow();
       case "volume":
       case "volume_buttons":
         return { type: "volume_buttons" };
@@ -167,20 +149,6 @@ export function toEditorRow(row: RowConfig): EditorRow {
         };
       }
     }
-    if ("keyboard" in row) {
-      const value = row.keyboard;
-      if (value === true || value == null) return defaultKeyboardRow();
-      if (typeof value === "object" && !Array.isArray(value)) {
-        return {
-          type: "keyboard",
-          placeholder:
-            typeof value.placeholder === "string" ? value.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
-          mode: value.mode === "send" ? "send" : "live",
-          layout: value.layout === "button" ? "button" : "row",
-          clearOnSend: value.clear_on_send !== false,
-        };
-      }
-    }
     if ("volume" in row) return { type: row.volume === "slider" ? "volume_slider" : "volume_buttons" };
     if ("apps" in row && (row.apps == null || isStringList(row.apps)) && (row.center == null || typeof row.center === "boolean")) {
       return { type: "apps", apps: [...(row.apps ?? DEFAULT_APPS)], center: row.center !== false };
@@ -211,14 +179,6 @@ export function fromEditorRow(row: EditorRow): RowConfig {
       if (row.repeatInterval !== DEFAULT_GESTURE_REPEAT_INTERVAL) gesture.repeat_interval = row.repeatInterval;
       return Object.keys(gesture).length ? { gesture } : "gesture";
     }
-    case "keyboard": {
-      const keyboard: KeyboardConfig = {};
-      if (row.placeholder !== DEFAULT_KEYBOARD_PLACEHOLDER) keyboard.placeholder = row.placeholder;
-      if (row.mode !== "live") keyboard.mode = row.mode;
-      if (row.layout !== "row") keyboard.layout = row.layout;
-      if (!row.clearOnSend) keyboard.clear_on_send = false;
-      return Object.keys(keyboard).length ? { keyboard } : "keyboard";
-    }
     case "volume_buttons":
       return { volume: "buttons" };
     case "volume_slider":
@@ -242,8 +202,6 @@ function defaultRowOfType(type: EditorRow["type"]): EditorRow {
       return dpadRow(DEFAULT_DPAD_CORNERS);
     case "gesture":
       return defaultGestureRow();
-    case "keyboard":
-      return defaultKeyboardRow();
     case "custom":
       return { type: "buttons", buttons: ["home"] };
     default:
@@ -368,7 +326,7 @@ export class GoogleTvRemoteCardEditor extends LitElement {
 
   /** Keeps the YAML readable: type, devices and options first, rows last. */
   private _withOrderedKeys(config: GoogleTvRemoteCardConfig): GoogleTvRemoteCardConfig {
-    const order = ["type", "entity", "remote_entity", "entities", "name", "show_header", "rows"];
+    const order = ["type", "entity", "remote_entity", "entities", "name", "show_header", "keyboard", "rows"];
     const out: Record<string, unknown> = {};
     for (const key of order) if (key in config) out[key] = (config as any)[key];
     for (const [key, value] of Object.entries(config)) if (!(key in out)) out[key] = value;
@@ -431,6 +389,121 @@ export class GoogleTvRemoteCardEditor extends LitElement {
     `;
   }
 
+  private _renderKeyboardSettings(): TemplateResult {
+    const c = this._config!;
+    const keyboard = c.keyboard ?? {};
+    const data = {
+      placeholder: keyboard.placeholder ?? DEFAULT_KEYBOARD_PLACEHOLDER,
+      mode: keyboard.mode ?? "live",
+      clear_button: keyboard.clear_button !== false,
+      clear_mode: keyboard.clear_mode ?? "count",
+      clear_duration: keyboard.clear_duration ?? DEFAULT_KEYBOARD_CLEAR_DURATION,
+      clear_hold: keyboard.clear_hold ?? DEFAULT_KEYBOARD_CLEAR_HOLD,
+      clear_on_send: keyboard.clear_on_send !== false,
+    };
+    const schema = [
+      { name: "placeholder", selector: { text: {} } },
+      {
+        name: "mode",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "live", label: "Send while typing" },
+              { value: "send", label: "Send with the Send button" },
+            ],
+          },
+        },
+      },
+      { name: "clear_button", selector: { boolean: {} } },
+      {
+        name: "clear_mode",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "count", label: "Counted DELs" },
+              { value: "hold", label: "Hold DEL" },
+            ],
+          },
+        },
+      },
+      {
+        name: "clear_duration",
+        selector: {
+          number: {
+            min: MIN_KEYBOARD_CLEAR_DURATION,
+            max: MAX_KEYBOARD_CLEAR_DURATION,
+            step: 0.1,
+            mode: "box",
+            unit_of_measurement: "s",
+          },
+        },
+      },
+      {
+        name: "clear_hold",
+        selector: {
+          number: {
+            min: MIN_KEYBOARD_CLEAR_HOLD,
+            max: MAX_KEYBOARD_CLEAR_HOLD,
+            step: 0.1,
+            mode: "box",
+            unit_of_measurement: "s",
+          },
+        },
+      },
+      { name: "clear_on_send", selector: { boolean: {} } },
+    ];
+    const labels: Record<string, string> = {
+      placeholder: "Placeholder",
+      mode: "Send mode",
+      clear_button: "Show Clear button",
+      clear_mode: "Clear mode",
+      clear_duration: "Counted clear duration",
+      clear_hold: "Hold clear duration",
+      clear_on_send: "Clear field after Send",
+    };
+    return html`
+      <ha-form
+        .hass=${this.hass}
+        .data=${data}
+        .schema=${schema}
+        .computeLabel=${(s: { name: string }) => labels[s.name] ?? s.name}
+        @value-changed=${(ev: CustomEvent) => {
+          const v = ev.detail.value;
+          const keyboard: KeyboardConfig = {};
+          if (
+            typeof v.placeholder === "string" &&
+            v.placeholder &&
+            v.placeholder !== DEFAULT_KEYBOARD_PLACEHOLDER
+          ) {
+            keyboard.placeholder = v.placeholder;
+          }
+          if (v.mode === "send") keyboard.mode = "send";
+          if (v.clear_button === false) keyboard.clear_button = false;
+          if (v.clear_mode === "hold") keyboard.clear_mode = "hold";
+          if (typeof v.clear_duration === "number" && v.clear_duration !== DEFAULT_KEYBOARD_CLEAR_DURATION) {
+            keyboard.clear_duration = Math.min(
+              MAX_KEYBOARD_CLEAR_DURATION,
+              Math.max(MIN_KEYBOARD_CLEAR_DURATION, v.clear_duration),
+            );
+          }
+          if (typeof v.clear_hold === "number" && v.clear_hold !== DEFAULT_KEYBOARD_CLEAR_HOLD) {
+            keyboard.clear_hold = Math.min(
+              MAX_KEYBOARD_CLEAR_HOLD,
+              Math.max(MIN_KEYBOARD_CLEAR_HOLD, v.clear_hold),
+            );
+          }
+          if (v.clear_on_send === false) keyboard.clear_on_send = false;
+          const config = { ...this._config! };
+          if (Object.keys(keyboard).length) config.keyboard = keyboard;
+          else delete config.keyboard;
+          this._emit(this._withOrderedKeys(config));
+        }}
+      ></ha-form>
+    `;
+  }
+
   private _rowSchema(row: EditorRow) {
     const typeField = {
       name: "type",
@@ -472,7 +545,9 @@ export class GoogleTvRemoteCardEditor extends LitElement {
     if (row.type === "dpad") {
       const options = [
         { value: NO_BUTTON, label: "None" },
-        ...Object.entries(BUTTONS).map(([value, def]) => ({ value, label: def.name })),
+        ...Object.entries(BUTTONS)
+          .filter(([value]) => value !== "keyboard")
+          .map(([value, def]) => ({ value, label: def.name })),
       ];
       return [
         typeField,
@@ -548,37 +623,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
         },
       ];
     }
-    if (row.type === "keyboard") {
-      return [
-        typeField,
-        { name: "placeholder", selector: { text: {} } },
-        {
-          name: "mode",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "live", label: "Send while typing" },
-                { value: "send", label: "Send with the Send button" },
-              ],
-            },
-          },
-        },
-        {
-          name: "layout",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "row", label: "Full row" },
-                { value: "button", label: "Compact button" },
-              ],
-            },
-          },
-        },
-        { name: "clearOnSend", selector: { boolean: {} } },
-      ];
-    }
     return [typeField];
   }
 
@@ -630,10 +674,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   repeat: "Repeat while holding",
                   repeat_delay: "Repeat delay (ms)",
                   repeat_interval: "Repeat interval (ms)",
-                  placeholder: "Placeholder",
-                  mode: "Send mode",
-                  layout: "Layout",
-                  clearOnSend: "Clear field after Send",
                 }) as Record<string, string>)[s.name] ?? s.name}
               @value-changed=${(ev: CustomEvent) => {
                 const v = ev.detail.value;
@@ -670,15 +710,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                       Math.max(MIN_GESTURE_REPEAT_INTERVAL, rawInterval),
                     ),
                   });
-                } else if (row.type === "keyboard") {
-                  this._updateRow(index, {
-                    type: "keyboard",
-                    placeholder:
-                      typeof v.placeholder === "string" ? v.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
-                    mode: v.mode === "send" ? "send" : "live",
-                    layout: v.layout === "button" ? "button" : "row",
-                    clearOnSend: v.clearOnSend !== false,
-                  });
                 }
               }}
             ></ha-form>`}
@@ -692,6 +723,13 @@ export class GoogleTvRemoteCardEditor extends LitElement {
     const rows = this._rows;
     return html`
       <div class="section">${this._renderGeneral()}</div>
+      <div class="section">
+        <div class="section-title">Keyboard</div>
+        ${this._renderKeyboardSettings()}
+        <p class="hint">
+          Add the <code>keyboard</code> button to a row of buttons. Tapping it turns that row into the text field.
+        </p>
+      </div>
       <div class="section">
         <div class="section-title">Layout</div>
         ${rows.map((row, i) => this._renderRow(row, i, rows.length))}

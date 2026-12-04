@@ -1,6 +1,15 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import { DPAD_CORNERS, resolveDevices, resolveRows, type ResolvedApp, type ResolvedButton, type ResolvedRow } from "./config";
+import {
+  DPAD_CORNERS,
+  resolveDevices,
+  resolveKeyboardConfig,
+  resolveRows,
+  type ResolvedApp,
+  type ResolvedButton,
+  type ResolvedKeyboardConfig,
+  type ResolvedRow,
+} from "./config";
 import { BUTTONS } from "./presets";
 import type {
   DeviceConfig,
@@ -13,7 +22,6 @@ import type {
 export const CARD_VERSION = "0.5.0";
 
 type GestureRow = Extract<ResolvedRow, { type: "gesture" }>;
-type KeyboardRow = Extract<ResolvedRow, { type: "keyboard" }>;
 type GestureStart = {
   pointerId: number;
   x: number;
@@ -73,7 +81,8 @@ export class GoogleTvRemoteCard extends LitElement {
   private _gestureFlashTimer?: number;
   private _repeatDelayTimer?: number;
   private _repeatIntervalTimer?: number;
-  @state() private _keyboardOpen?: number;
+  @state() private _keyboardOpenRow?: number;
+  private _keyboard?: ResolvedKeyboardConfig;
   /** Text we believe is in the TV field: exactly what this card has sent. */
   private readonly _keyboardSent = new Map<number, string>();
   private readonly _keyboardActive = new Map<number, Promise<void>>();
@@ -88,6 +97,7 @@ export class GoogleTvRemoteCard extends LitElement {
     // Both throw a readable error for invalid config, which HA shows in the card.
     this._devices = resolveDevices(config);
     this._rows = resolveRows(config);
+    this._keyboard = resolveKeyboardConfig(config.keyboard);
     this._config = { ...config };
     const saved = this._loadSelection();
     this._selected = saved !== undefined && saved < this._devices.length ? saved : 0;
@@ -249,8 +259,12 @@ export class GoogleTvRemoteCard extends LitElement {
     );
   }
 
-  private _renderButton(button: ResolvedButton, extraClass = ""): TemplateResult {
-    const needsRemote = !!button.command && !button.service && !button.builtin;
+  private _renderButton(
+    button: ResolvedButton,
+    extraClass = "",
+    onPress?: () => void,
+  ): TemplateResult {
+    const needsRemote = (!!button.command && !button.service && !button.builtin) || button.key === "keyboard";
     const disabled = needsRemote && !this._remoteEntity;
     return html`
       <button
@@ -258,7 +272,7 @@ export class GoogleTvRemoteCard extends LitElement {
         title=${button.name}
         aria-label=${button.name}
         ?disabled=${disabled}
-        @click=${() => this._press(button)}
+        @click=${() => (onPress ? onPress() : this._press(button))}
       >
         ${button.key === "ok" ? html`<span class="label">OK</span>` : html`<ha-icon .icon=${button.icon}></ha-icon>`}
       </button>
@@ -517,34 +531,36 @@ export class GoogleTvRemoteCard extends LitElement {
     return root ? root.querySelector<HTMLInputElement>(`input[data-keyboard-index="${index}"]`) : null;
   }
 
-  private _onKeyboardInput(row: KeyboardRow, index: number): void {
-    if (row.mode !== "live") return;
-    void this._flushKeyboard(row, index);
+  private _onKeyboardInput(index: number): void {
+    if (this._keyboard?.mode !== "live") return;
+    void this._flushKeyboard(index);
   }
 
-  private _onKeyboardKeyDown(row: KeyboardRow, index: number, ev: KeyboardEvent): void {
+  private _onKeyboardKeyDown(index: number, ev: KeyboardEvent): void {
     if (ev.key !== "Enter") return;
     ev.preventDefault();
-    if (row.mode === "send") {
-      void this._sendKeyboardText(row, index);
+    if (this._keyboard?.mode === "send") {
+      void this._sendKeyboardText(index);
     } else {
       (ev.currentTarget as HTMLInputElement | null)?.blur();
     }
   }
 
-  private async _sendKeyboardText(row: KeyboardRow, index: number): Promise<void> {
+  private async _sendKeyboardText(index: number): Promise<void> {
+    const config = this._keyboard;
     const input = this._keyboardInput(index);
     const remote = this._remoteEntity;
-    if (!input || !remote) return;
+    if (!config || !input || !remote) return;
     const text = input.value;
     if (!text) return;
     this._haptic();
     await this._sendRemoteCommand(`text:${text}`, remote);
     this._keyboardSent.set(index, (this._keyboardSent.get(index) ?? "") + text);
-    if (row.clearOnSend) input.value = "";
+    if (config.clearOnSend) input.value = "";
   }
 
   private _clearKeyboardOnTv(index: number): void {
+    const config = this._keyboard;
     const remote = this._remoteEntity;
     const sent = this._keyboardSent.get(index) ?? "";
     const count = Array.from(sent).length;
@@ -556,24 +572,29 @@ export class GoogleTvRemoteCard extends LitElement {
     if (input) input.value = "";
     this._keyboardSent.set(index, "");
     this._haptic();
-    if (!remote || !count) return;
+    if (!config || !remote || !count) return;
     void (async () => {
       if (active) await active.catch(() => undefined);
-      await this._sendRemoteCommand("DEL", remote, { num_repeats: count, delay_secs: 0 });
+      if (config.clearMode === "hold") {
+        await this._sendRemoteCommand("DEL", remote, { hold_secs: config.clearHold });
+      } else {
+        const delay = count > 1 ? config.clearDuration / count : 0;
+        await this._sendRemoteCommand("DEL", remote, { num_repeats: count, delay_secs: delay });
+      }
     })();
   }
 
-  private _openKeyboard(index: number): void {
-    this._keyboardOpen = index;
+  private _openKeyboardRow(index: number): void {
+    this._keyboardOpenRow = index;
     void this.updateComplete.then(() => this._keyboardInput(index)?.focus());
   }
 
-  private _closeKeyboard(index: number): void {
-    if (this._keyboardOpen === index) this._keyboardOpen = undefined;
+  private _closeKeyboardRow(index: number): void {
+    if (this._keyboardOpenRow === index) this._keyboardOpenRow = undefined;
   }
 
-  private _flushKeyboard(row: KeyboardRow, index: number): Promise<void> {
-    if (row.mode !== "live") return Promise.resolve();
+  private _flushKeyboard(index: number): Promise<void> {
+    if (this._keyboard?.mode !== "live") return Promise.resolve();
     const active = this._keyboardActive.get(index);
     if (active) {
       this._keyboardPending.set(index, true);
@@ -638,7 +659,7 @@ export class GoogleTvRemoteCard extends LitElement {
 
   private _resetKeyboards(): void {
     this._keyboardEpoch++;
-    this._keyboardOpen = undefined;
+    this._keyboardOpenRow = undefined;
     this._keyboardSent.clear();
     this._keyboardActive.clear();
     this._keyboardPending.clear();
@@ -655,32 +676,10 @@ export class GoogleTvRemoteCard extends LitElement {
     }
   }
 
-  private _renderKeyboard(row: KeyboardRow, index: number): TemplateResult {
+  private _renderKeyboardInput(index: number): TemplateResult {
+    const config = this._keyboard;
+    if (!config) return html``;
     const disabled = !this._remoteEntity;
-    const input = this._renderKeyboardInput(row, index, disabled);
-    if (row.layout === "row") return input;
-    const open = this._keyboardOpen === index;
-    return html`
-      <div class="row keyboard-compact-row">
-        <div class="keyboard-compact-shell ${open ? "open" : ""}">
-          <button
-            class="btn keyboard-launcher"
-            title="Keyboard"
-            aria-label="Keyboard"
-            aria-hidden=${open ? "true" : "false"}
-            tabindex=${open ? -1 : 0}
-            ?disabled=${disabled}
-            @click=${() => this._openKeyboard(index)}
-          >
-            <ha-icon .icon=${"mdi:keyboard"}></ha-icon>
-          </button>
-          ${input}
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderKeyboardInput(row: KeyboardRow, index: number, disabled: boolean): TemplateResult {
     return html`
       <div class="row keyboard-row">
         <label class="keyboard-field ${disabled ? "disabled" : ""}">
@@ -688,55 +687,52 @@ export class GoogleTvRemoteCard extends LitElement {
           <input
             type="text"
             data-keyboard-index=${index}
-            .placeholder=${row.placeholder}
-            aria-label=${row.placeholder}
+            .placeholder=${config.placeholder}
+            aria-label=${config.placeholder}
             ?disabled=${disabled}
             autocapitalize="none"
             autocomplete="off"
             autocorrect="off"
             spellcheck="false"
-            enterkeyhint=${row.mode === "send" ? "send" : "done"}
-            @input=${() => this._onKeyboardInput(row, index)}
-            @keydown=${(ev: KeyboardEvent) => this._onKeyboardKeyDown(row, index, ev)}
+            enterkeyhint=${config.mode === "send" ? "send" : "done"}
+            @input=${() => this._onKeyboardInput(index)}
+            @keydown=${(ev: KeyboardEvent) => this._onKeyboardKeyDown(index, ev)}
           />
-          <button
-            class="keyboard-clear"
-            title="Clear text on TV"
-            aria-label="Clear text on TV"
-            @click=${(ev: Event) => {
-              ev.preventDefault();
-              ev.stopPropagation();
-              this._clearKeyboardOnTv(index);
-            }}
-          >
-            <ha-icon .icon=${"mdi:close-circle"}></ha-icon>
-          </button>
         </label>
-        ${row.mode === "send"
+        ${config.clearButton
+          ? html`
+              <button
+                class="btn keyboard-action"
+                title="Clear text on TV"
+                aria-label="Clear text on TV"
+                ?disabled=${disabled}
+                @click=${() => this._clearKeyboardOnTv(index)}
+              >
+                <ha-icon .icon=${"mdi:delete-sweep"}></ha-icon>
+              </button>
+            `
+          : nothing}
+        ${config.mode === "send"
           ? html`
               <button
                 class="btn keyboard-action"
                 title="Send text"
                 aria-label="Send text"
                 ?disabled=${disabled}
-                @click=${() => void this._sendKeyboardText(row, index)}
+                @click=${() => void this._sendKeyboardText(index)}
               >
                 <ha-icon .icon=${"mdi:send"}></ha-icon>
               </button>
             `
           : nothing}
-        ${row.layout === "button"
-          ? html`
-              <button
-                class="btn keyboard-action keyboard-close"
-                title="Close keyboard"
-                aria-label="Close keyboard"
-                @click=${() => this._closeKeyboard(index)}
-              >
-                <ha-icon .icon=${"mdi:close"}></ha-icon>
-              </button>
-            `
-          : nothing}
+        <button
+          class="btn keyboard-action keyboard-close"
+          title="Close keyboard"
+          aria-label="Close keyboard"
+          @click=${() => this._closeKeyboardRow(index)}
+        >
+          <ha-icon .icon=${"mdi:chevron-down"}></ha-icon>
+        </button>
       </div>
     `;
   }
@@ -817,13 +813,18 @@ export class GoogleTvRemoteCard extends LitElement {
   private _renderRow(row: ResolvedRow, index: number): TemplateResult {
     switch (row.type) {
       case "buttons":
-        return html`<div class="row">${row.buttons.map((b) => this._renderButton(b))}</div>`;
+        if (this._keyboardOpenRow === index) return this._renderKeyboardInput(index);
+        return html`<div class="row">${row.buttons.map((b) =>
+          this._renderButton(
+            b,
+            "",
+            b.key === "keyboard" ? () => this._openKeyboardRow(index) : undefined,
+          ),
+        )}</div>`;
       case "dpad":
         return this._renderDpad(row.corners);
       case "gesture":
         return this._renderGesture(row);
-      case "keyboard":
-        return this._renderKeyboard(row, index);
       case "volume_slider":
         return this._renderVolumeSlider();
       case "volume_buttons":
@@ -1254,52 +1255,21 @@ export class GoogleTvRemoteCard extends LitElement {
     }
 
     /* Text input that opens the phone keyboard and sends text to the TV. */
-    .keyboard-compact-row {
-      justify-content: center;
-    }
-    .keyboard-compact-shell {
-      position: relative;
-      display: flex;
-      align-items: center;
-      width: var(--gtv-btn-size);
-      min-width: 0;
-      height: var(--gtv-btn-size);
-      overflow: hidden;
-      border-radius: 999px;
-      transition: width 0.28s var(--gtv-ease);
-    }
-    .keyboard-compact-shell.open {
-      width: 100%;
-    }
-    .keyboard-compact-shell .keyboard-launcher {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%) scale(1);
-      transition: opacity 0.15s ease, transform 0.2s var(--gtv-ease);
-    }
-    .keyboard-compact-shell.open .keyboard-launcher {
-      opacity: 0;
-      pointer-events: none;
-      transform: translate(-50%, -50%) scale(0.8);
-    }
-    .keyboard-compact-shell .keyboard-row {
-      width: 100%;
-      height: 100%;
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-      transition: opacity 0.15s ease;
-    }
-    .keyboard-compact-shell.open .keyboard-row {
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-    }
     .keyboard-row {
       justify-content: stretch;
       gap: 8px;
       min-width: 0;
+      animation: keyboard-expand 0.2s var(--gtv-ease);
+    }
+    @keyframes keyboard-expand {
+      from {
+        opacity: 0;
+        transform: scaleX(0.96);
+      }
+      to {
+        opacity: 1;
+        transform: scaleX(1);
+      }
     }
     .keyboard-field {
       flex: 1;
@@ -1344,24 +1314,6 @@ export class GoogleTvRemoteCard extends LitElement {
     .keyboard-field input::placeholder {
       color: var(--secondary-text-color);
       opacity: 0.8;
-    }
-    .keyboard-clear {
-      flex: 0 0 auto;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 24px;
-      height: 24px;
-      padding: 0;
-      border: none;
-      border-radius: 50%;
-      background: transparent;
-      color: var(--secondary-text-color);
-      cursor: pointer;
-      -webkit-tap-highlight-color: transparent;
-    }
-    .keyboard-clear ha-icon {
-      --mdc-icon-size: 20px;
     }
     .keyboard-action {
       width: 48px;

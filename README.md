@@ -118,7 +118,7 @@ type: custom:google-tv-remote-card
 entity: media_player.living_room_tv
 ```
 
-Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, gesture pad, keyboard, volume buttons or slider, media controls, apps). Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
+Everything can be set up in the **visual editor**: pick one or more devices, then add, remove, reorder and change rows (buttons, D-pad, gesture pad, volume buttons or slider, media controls, apps), and configure the keyboard button. Rows with custom buttons or apps, and per-device tab names and icons, are edited in the code editor.
 
 The minimal config gives you the default layout: power / input / home / back, the clickpad, volume buttons, media controls, and Netflix, YouTube, Prime Video and Disney+.
 
@@ -171,7 +171,6 @@ Each entry in `rows` is one row of the remote:
 | `[power, source, home, back]` | A row with any buttons you list (see [Buttons](#buttons)). |
 | `dpad` | The round clickpad: up, down, left, right and OK. Optional buttons can go in its corners, see [D-pad corners](#d-pad-corners). |
 | `gesture` | A square gesture pad: swipe for up, down, left and right; tap for OK. See [Gesture pad](#gesture-pad). |
-| `keyboard` | A text field that opens your phone keyboard and types on the TV. See [Keyboard](#keyboard). |
 | `volume: buttons` | Volume down, mute and volume up in one pill. Shorthand: `volume`. |
 | `volume: slider` | A volume slider with a mute button. Shorthand: `volume_slider`. |
 | `media` | Rewind, play/pause, fast forward. |
@@ -228,24 +227,32 @@ The gesture pad has no corner buttons. Use `dpad` if you want those.
 
 #### Keyboard
 
-The keyboard row adds a text field that opens your phone's keyboard and sends text to the input field currently focused on the TV.
+Add the `keyboard` button to a row of buttons. Tapping it turns that row into a text field that opens your phone's keyboard and sends text to the input field currently focused on the TV. The close button restores the buttons.
 
 ```yaml
+keyboard:
+  placeholder: "Type on TV…"
+  mode: live            # live | send
+  clear_button: true    # show the Clear button
+  clear_mode: count     # count | hold
+  clear_duration: 2.0   # count mode: spread the DELs over this many seconds
+  clear_hold: 2.0       # hold mode: DEL with hold_secs
+  clear_on_send: true   # send mode: clear the local field after sending
+
 rows:
-  - keyboard:
-      placeholder: "Type on TV…"
-      mode: live            # live | send
-      layout: row           # row | button
-      clear_on_send: true   # send mode: clear the field after sending
+  - [power, settings, info]
+  - volume: buttons
+  - [back, home, menu, keyboard]
 ```
 
-With the default `mode: live`, characters are sent as you type. Backspace sends `DEL`. With `mode: send`, nothing is sent until you press the Send button (or Enter on the phone keyboard); the whole text is sent at once, which is more predictable with autocorrect and long strings.
+With `mode: live`, characters are sent as you type. With `mode: send`, nothing is sent until you press the Send button. In live mode, Enter on the phone keyboard just closes the phone keyboard; in send mode, it sends the text.
 
-Set `layout: button` to start with a single round keyboard button. Tapping it expands the same row into the text field and tries to focus it; the close button collapses it back.
+The card keeps a local copy of the text it sent to the TV and never deletes more characters than that copy contains. The optional Clear button has two modes:
 
-The card keeps a local copy of the text it sent to the TV. The small **×** button inside the field clears that local copy and sends exactly one `DEL` for each character it previously sent, so it never sends more deletions than the card knows about. In live mode, Enter on the phone keyboard just closes the phone keyboard; in send mode, it sends the text.
+- `count` (default): sends exactly one `DEL` per character the card sent, spread over `clear_duration` seconds. It stops when the known text is gone.
+- `hold`: sends one `DEL` with `hold_secs` set to `clear_hold`. Whether this deletes anything depends on the TV and its input method.
 
-`DEL` is also Android's back key, so it only deletes text while a text field is focused. The card resets its local copy after Enter and when the app or playback state changes. It cannot detect whether a text field is still focused; if the field disappears without an app change, deleting can still navigate back.
+`DEL` is also Android's back key, so it only deletes text while a text field is focused. The card resets its local copy when the app or playback state changes. It cannot detect whether a text field is still focused; if the field disappears without an app change, deleting can still navigate back.
 
 Text is normally inserted at the cursor in the focused field. Type at the end of the field for the most predictable results. Some TV apps and firmware replace the field instead of inserting into it, and some ignore injected text entirely.
 
@@ -298,6 +305,9 @@ rows:
 | `assistant` | Google Assistant | | `rewind` | Rewind |
 | `captions` | Subtitles | | `fast_forward` | Fast forward |
 | `up` `down` `left` `right` `ok` | Navigation | | `previous` / `next` | Previous / next track |
+| `keyboard` | Open the text field on its row | | | |
+
+The `keyboard` button turns its button row into a text field that opens your phone keyboard and types on the TV. See [Keyboard](#keyboard).
 
 #### Custom buttons
 
