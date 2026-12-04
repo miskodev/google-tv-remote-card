@@ -48,7 +48,6 @@ type EditorRow =
       placeholder: string;
       mode: KeyboardMode;
       layout: KeyboardLayout;
-      enterButton: boolean;
       clearOnSend: boolean;
     }
   | { type: "volume_buttons" }
@@ -102,7 +101,6 @@ function defaultKeyboardRow(): KeyboardEditorRow {
     placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
     mode: "live",
     layout: "row",
-    enterButton: true,
     clearOnSend: true,
   };
 }
@@ -179,7 +177,6 @@ export function toEditorRow(row: RowConfig): EditorRow {
             typeof value.placeholder === "string" ? value.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
           mode: value.mode === "send" ? "send" : "live",
           layout: value.layout === "button" ? "button" : "row",
-          enterButton: value.enter_button !== false,
           clearOnSend: value.clear_on_send !== false,
         };
       }
@@ -219,7 +216,6 @@ export function fromEditorRow(row: EditorRow): RowConfig {
       if (row.placeholder !== DEFAULT_KEYBOARD_PLACEHOLDER) keyboard.placeholder = row.placeholder;
       if (row.mode !== "live") keyboard.mode = row.mode;
       if (row.layout !== "row") keyboard.layout = row.layout;
-      if (!row.enterButton) keyboard.enter_button = false;
       if (!row.clearOnSend) keyboard.clear_on_send = false;
       return Object.keys(keyboard).length ? { keyboard } : "keyboard";
     }
@@ -580,7 +576,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
             },
           },
         },
-        { name: "enterButton", selector: { boolean: {} } },
         { name: "clearOnSend", selector: { boolean: {} } },
       ];
     }
@@ -638,7 +633,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                   placeholder: "Placeholder",
                   mode: "Send mode",
                   layout: "Layout",
-                  enterButton: "Show Enter button",
                   clearOnSend: "Clear field after Send",
                 }) as Record<string, string>)[s.name] ?? s.name}
               @value-changed=${(ev: CustomEvent) => {
@@ -683,7 +677,6 @@ export class GoogleTvRemoteCardEditor extends LitElement {
                       typeof v.placeholder === "string" ? v.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
                     mode: v.mode === "send" ? "send" : "live",
                     layout: v.layout === "button" ? "button" : "row",
-                    enterButton: v.enterButton !== false,
                     clearOnSend: v.clearOnSend !== false,
                   });
                 }

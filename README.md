@@ -236,15 +236,16 @@ rows:
       placeholder: "Type on TV…"
       mode: live            # live | send
       layout: row           # row | button
-      enter_button: true    # show a button that sends ENTER
       clear_on_send: true   # send mode: clear the field after sending
 ```
 
-With the default `mode: live`, characters are sent as you type. Backspace sends `DEL`. The Enter button sends `ENTER` to the TV and clears the local field. With `mode: send`, nothing is sent until you press the Send button (or Enter on the phone keyboard); the whole text is sent at once, which is more predictable with autocorrect and long strings.
+With the default `mode: live`, characters are sent as you type. Backspace sends `DEL`. With `mode: send`, nothing is sent until you press the Send button (or Enter on the phone keyboard); the whole text is sent at once, which is more predictable with autocorrect and long strings.
 
-Set `layout: button` to show a single round keyboard button instead of a full-width field. Tapping it expands the text field and tries to focus it. The small **×** button inside the field clears only the local text without sending anything; the close button collapses the keyboard again.
+Set `layout: button` to start with a single round keyboard button. Tapping it expands the same row into the text field and tries to focus it; the close button collapses it back.
 
-`DEL` is also Android's back key, so it only deletes text while a text field is focused. The card limits live deletions to characters it sent, resets the local text after Enter, and resets it when the app or playback state changes. It cannot detect whether a text field is still focused; if the field disappears without an app change, a backspace can still navigate back. Use the **×** button to clear the local field safely.
+The card keeps a local copy of the text it sent to the TV. The small **×** button inside the field clears that local copy and sends exactly one `DEL` for each character it previously sent, so it never sends more deletions than the card knows about. In live mode, Enter on the phone keyboard just closes the phone keyboard; in send mode, it sends the text.
+
+`DEL` is also Android's back key, so it only deletes text while a text field is focused. The card resets its local copy after Enter and when the app or playback state changes. It cannot detect whether a text field is still focused; if the field disappears without an app change, deleting can still navigate back.
 
 Text is normally inserted at the cursor in the focused field. Type at the end of the field for the most predictable results. Some TV apps and firmware replace the field instead of inserting into it, and some ignore injected text entirely.
 

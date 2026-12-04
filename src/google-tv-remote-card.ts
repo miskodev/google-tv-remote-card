@@ -74,6 +74,7 @@ export class GoogleTvRemoteCard extends LitElement {
   private _repeatDelayTimer?: number;
   private _repeatIntervalTimer?: number;
   @state() private _keyboardOpen?: number;
+  /** Text we believe is in the TV field: exactly what this card has sent. */
   private readonly _keyboardSent = new Map<number, string>();
   private readonly _keyboardActive = new Map<number, Promise<void>>();
   private readonly _keyboardPending = new Map<number, boolean>();
@@ -527,25 +528,7 @@ export class GoogleTvRemoteCard extends LitElement {
     if (row.mode === "send") {
       void this._sendKeyboardText(row, index);
     } else {
-      this._submitKeyboard(row, index);
-    }
-  }
-
-  private _submitKeyboard(row: KeyboardRow, index: number): void {
-    const remote = this._remoteEntity;
-    if (!remote) return;
-    void this._flushKeyboard(row, index).then(() => {
-      this._clearKeyboardInput(index);
-      this._haptic();
-      void this._sendRemoteCommand("ENTER", remote);
-    });
-  }
-
-  private _onEnterButton(row: KeyboardRow, index: number): void {
-    if (row.mode === "live") {
-      this._submitKeyboard(row, index);
-    } else {
-      this._sendEnter();
+      (ev.currentTarget as HTMLInputElement | null)?.blur();
     }
   }
 
@@ -557,23 +540,27 @@ export class GoogleTvRemoteCard extends LitElement {
     if (!text) return;
     this._haptic();
     await this._sendRemoteCommand(`text:${text}`, remote);
-    this._keyboardSent.set(index, row.clearOnSend ? "" : text);
+    this._keyboardSent.set(index, (this._keyboardSent.get(index) ?? "") + text);
     if (row.clearOnSend) input.value = "";
   }
 
-  private _sendEnter(): void {
+  private _clearKeyboardOnTv(index: number): void {
     const remote = this._remoteEntity;
-    if (!remote) return;
-    this._haptic();
-    void this._sendRemoteCommand("ENTER", remote);
-  }
-
-  private _clearKeyboardInput(index: number): void {
+    const sent = this._keyboardSent.get(index) ?? "";
+    const count = Array.from(sent).length;
+    const active = this._keyboardActive.get(index);
     this._keyboardEpoch++;
+    this._keyboardActive.delete(index);
+    this._keyboardPending.delete(index);
     const input = this._keyboardInput(index);
     if (input) input.value = "";
     this._keyboardSent.set(index, "");
-    this._keyboardPending.set(index, false);
+    this._haptic();
+    if (!remote || !count) return;
+    void (async () => {
+      if (active) await active.catch(() => undefined);
+      await this._sendRemoteCommand("DEL", remote, { num_repeats: count, delay_secs: 0 });
+    })();
   }
 
   private _openKeyboard(index: number): void {
@@ -625,11 +612,15 @@ export class GoogleTvRemoteCard extends LitElement {
     return run;
   }
 
-  private async _sendRemoteCommand(command: string, remote = this._remoteEntity): Promise<void> {
+  private async _sendRemoteCommand(
+    command: string,
+    remote = this._remoteEntity,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
     if (!this.hass || !remote) return;
     const hass = this.hass;
     try {
-      await hass.callService("remote", "send_command", { entity_id: remote, command });
+      await hass.callService("remote", "send_command", { entity_id: remote, command, ...extra });
     } catch (err: any) {
       const reason = err?.message ?? err?.error?.message ?? String(err);
       if (!this._keyboardWarned) {
@@ -666,25 +657,32 @@ export class GoogleTvRemoteCard extends LitElement {
 
   private _renderKeyboard(row: KeyboardRow, index: number): TemplateResult {
     const disabled = !this._remoteEntity;
-    const compact = row.layout === "button";
-    const closed = compact && this._keyboardOpen !== index;
+    const input = this._renderKeyboardInput(row, index, disabled);
+    if (row.layout === "row") return input;
+    const open = this._keyboardOpen === index;
     return html`
-      ${closed
-        ? html`
-            <div class="row keyboard-button-row">
-              <button
-                class="btn"
-                title="Keyboard"
-                aria-label="Keyboard"
-                ?disabled=${disabled}
-                @click=${() => this._openKeyboard(index)}
-              >
-                <ha-icon .icon=${"mdi:keyboard"}></ha-icon>
-              </button>
-            </div>
-          `
-        : nothing}
-      <div class="row keyboard-row" ?hidden=${closed}>
+      <div class="row keyboard-compact-row">
+        <div class="keyboard-compact-shell ${open ? "open" : ""}">
+          <button
+            class="btn keyboard-launcher"
+            title="Keyboard"
+            aria-label="Keyboard"
+            aria-hidden=${open ? "true" : "false"}
+            tabindex=${open ? -1 : 0}
+            ?disabled=${disabled}
+            @click=${() => this._openKeyboard(index)}
+          >
+            <ha-icon .icon=${"mdi:keyboard"}></ha-icon>
+          </button>
+          ${input}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderKeyboardInput(row: KeyboardRow, index: number, disabled: boolean): TemplateResult {
+    return html`
+      <div class="row keyboard-row">
         <label class="keyboard-field ${disabled ? "disabled" : ""}">
           <ha-icon class="keyboard-icon" .icon=${"mdi:keyboard"}></ha-icon>
           <input
@@ -697,18 +695,18 @@ export class GoogleTvRemoteCard extends LitElement {
             autocomplete="off"
             autocorrect="off"
             spellcheck="false"
-            enterkeyhint=${row.mode === "send" ? "send" : "enter"}
+            enterkeyhint=${row.mode === "send" ? "send" : "done"}
             @input=${() => this._onKeyboardInput(row, index)}
             @keydown=${(ev: KeyboardEvent) => this._onKeyboardKeyDown(row, index, ev)}
           />
           <button
             class="keyboard-clear"
-            title="Clear typed text"
-            aria-label="Clear typed text"
+            title="Clear text on TV"
+            aria-label="Clear text on TV"
             @click=${(ev: Event) => {
               ev.preventDefault();
               ev.stopPropagation();
-              this._clearKeyboardInput(index);
+              this._clearKeyboardOnTv(index);
             }}
           >
             <ha-icon .icon=${"mdi:close-circle"}></ha-icon>
@@ -727,20 +725,7 @@ export class GoogleTvRemoteCard extends LitElement {
               </button>
             `
           : nothing}
-        ${row.enterButton
-          ? html`
-              <button
-                class="btn keyboard-action"
-                title="Enter"
-                aria-label="Enter"
-                ?disabled=${disabled}
-                @click=${() => this._onEnterButton(row, index)}
-              >
-                <ha-icon .icon=${"mdi:keyboard-return"}></ha-icon>
-              </button>
-            `
-          : nothing}
-        ${compact
+        ${row.layout === "button"
           ? html`
               <button
                 class="btn keyboard-action keyboard-close"
@@ -1269,12 +1254,52 @@ export class GoogleTvRemoteCard extends LitElement {
     }
 
     /* Text input that opens the phone keyboard and sends text to the TV. */
-    .keyboard-button-row {
+    .keyboard-compact-row {
       justify-content: center;
+    }
+    .keyboard-compact-shell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: var(--gtv-btn-size);
+      min-width: 0;
+      height: var(--gtv-btn-size);
+      overflow: hidden;
+      border-radius: 999px;
+      transition: width 0.28s var(--gtv-ease);
+    }
+    .keyboard-compact-shell.open {
+      width: 100%;
+    }
+    .keyboard-compact-shell .keyboard-launcher {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(1);
+      transition: opacity 0.15s ease, transform 0.2s var(--gtv-ease);
+    }
+    .keyboard-compact-shell.open .keyboard-launcher {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(0.8);
+    }
+    .keyboard-compact-shell .keyboard-row {
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .keyboard-compact-shell.open .keyboard-row {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
     }
     .keyboard-row {
       justify-content: stretch;
       gap: 8px;
+      min-width: 0;
     }
     .keyboard-field {
       flex: 1;

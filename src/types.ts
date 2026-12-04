@@ -98,8 +98,6 @@ export interface KeyboardConfig {
   mode?: KeyboardMode;
   /** `row` always shows the input; `button` starts as a small keyboard button. */
   layout?: KeyboardLayout;
-  /** Show a button that sends ENTER to the TV. Defaults to true. */
-  enter_button?: boolean;
   /** Clear the local field after sending in `send` mode. Defaults to true. */
   clear_on_send?: boolean;
 }

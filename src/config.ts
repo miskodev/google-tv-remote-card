@@ -53,7 +53,6 @@ export type ResolvedRow =
       placeholder: string;
       mode: KeyboardMode;
       layout: KeyboardLayout;
-      enterButton: boolean;
       clearOnSend: boolean;
     }
   | { type: "volume_slider" }
@@ -157,6 +156,7 @@ function booleanOption(value: unknown, name: string, fallback: boolean): boolean
 
 export const DEFAULT_KEYBOARD_PLACEHOLDER = "Type on TV…";
 
+// `enter_button` is accepted for older configs but no longer renders anything.
 const KEYBOARD_OPTIONS = ["placeholder", "mode", "layout", "enter_button", "clear_on_send"];
 
 function resolveKeyboard(value: unknown): ResolvedRow {
@@ -166,7 +166,6 @@ function resolveKeyboard(value: unknown): ResolvedRow {
       placeholder: DEFAULT_KEYBOARD_PLACEHOLDER,
       mode: "live",
       layout: "row",
-      enterButton: true,
       clearOnSend: true,
     };
   }
@@ -194,7 +193,6 @@ function resolveKeyboard(value: unknown): ResolvedRow {
     placeholder: typeof options.placeholder === "string" ? options.placeholder : DEFAULT_KEYBOARD_PLACEHOLDER,
     mode,
     layout,
-    enterButton: booleanOption(options.enter_button, "keyboard.enter_button", true),
     clearOnSend: booleanOption(options.clear_on_send, "keyboard.clear_on_send", true),
   };
 }
