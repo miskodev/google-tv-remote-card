@@ -5,7 +5,7 @@ import terser from "@rollup/plugin-terser";
 const dev = process.env.ROLLUP_WATCH === "true";
 
 export default {
-  input: "src/google-tv-remote-card.ts",
+  input: "src/index.ts",
   output: {
     file: "dist/google-tv-remote-card.js",
     format: "es",

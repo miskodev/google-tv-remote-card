@@ -12,7 +12,9 @@
   "keywords": ["home-assistant", "hacs", "lovelace", "custom-card", "android-tv", "google-tv", "tcl", "nvidia-shield", "remote"],
   "scripts": {
     "build": "rollup -c",
+    "build:dev": "rollup -c rollup.dev.config.js",
     "watch": "rollup -c --watch",
+    "watch:dev": "rollup -c rollup.dev.config.js --watch",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
